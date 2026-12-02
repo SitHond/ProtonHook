@@ -57,7 +57,7 @@ It finds the running game, takes its exact Proton build and prefix, and starts t
 - **Game detection** — running Proton games and every game with a Proton prefix across all Steam libraries, including other drives.
 - **Correct environment** — the trainer gets the game's Proton, prefix and Wine server; three launch modes and a start delay.
 - **Diagnostics** — spots native Linux runs, Proton Experimental, trainers that need .NET (including FLiNG loaders) and outdated saves.
-- **One-click fixes** — installs .NET Framework 4.8 via protontricks with automatic rollback on failure, copies Unity saves between the Linux and Windows builds, backs up and restores prefixes.
+- **One-click fixes** — installs .NET Framework 4.8 with the game's own Proton (working around the MSI 1603 error in Proton prefixes) with automatic rollback on failure, copies Unity saves between the Linux and Windows builds, backs up and restores prefixes.
 - **No routine** — closes stale trainer instances, remembers the trainer for each game and finds trainers in `~/trainers` and `~/Downloads`.
 - **English and Russian** — switch the interface language from the header; built-in help for common problems.
 - **Decky Loader plugin** — launch a trainer from the Quick Access Menu on Steam Deck.
@@ -68,7 +68,7 @@ It finds the running game, takes its exact Proton build and prefix, and starts t
 
 - Linux with Steam and Proton (desktop or Steam Deck).
 - The single-file binary bundles GTK; the `.pyz` build needs Python 3.10+ and PyGObject (GTK 3).
-- [protontricks](https://github.com/Matoking/protontricks) — only for the .NET installation fix.
+- [winetricks](https://github.com/Winetricks/winetricks) or [protontricks](https://github.com/Matoking/protontricks) — only for the .NET installation.
 
 ### Download
 
@@ -141,7 +141,7 @@ Download `ProtonHook-decky.zip` from the [latest release](https://github.com/Sit
 | “The game is running without Proton” | Steam started the native Linux build | Steam → Properties → Compatibility → a stable Proton; copy saves with **Save Linux → Windows** |
 | The trainer window doesn't appear | Proton Experimental | Choose a stable Proton (9 / 10 / 11 or GE-Proton) |
 | The trainer can't see the game | Version mismatch, or the trainer needs real .NET | Check the trainer version; press **Install .NET 4.8** on the Diagnostics tab (game closed) |
-| .NET installation failed | Known .NET installer failure on newer Proton (MSI 1603) | ProtonHook rolls the prefix back automatically; try another trainer version |
+| .NET installation failed | Rare: winetricks or the installer download failed | ProtonHook rolls the prefix back automatically; check the action log and try again |
 | Steam reports a cloud save conflict | The save was copied, the cloud has the old one | Choose the local files |
 
 > [!WARNING]

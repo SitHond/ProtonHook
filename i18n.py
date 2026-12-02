@@ -165,18 +165,18 @@ EN: dict[str, str] = {
         "The prefix is in use: close the game and the trainer, then try again.",
     "Не удалось определить Proton этой игры. Запустите игру через Steam хотя бы раз.":
         "Could not determine this game's Proton. Start the game from Steam at least once.",
-    "protontricks не найден. Установите его: {cmd}": "protontricks not found. Install it: {cmd}",
     "Откатываю префикс к состоянию до установки…": "Rolling the prefix back to its pre-install state…",
     "Префикс возвращён как был (с wine-mono). .NET 4.8 в этом Proton установить не удалось — см. «Справка».":
         "The prefix is back as it was (with wine-mono). .NET 4.8 could not be installed with this Proton — "
         "see Help.",
-    "Шаг 1/2: protontricks dotnet48 (может занять 10–20 минут)…":
-        "Step 1/2: protontricks dotnet48 (may take 10–20 minutes)…",
+    "Не найден ни winetricks, ни protontricks. Установите один из них: {cmd}":
+        "Neither winetricks nor protontricks was found. Install one of them: {cmd}",
+    "Ссылок Proton заменено на файлы: {n}": "Proton symlinks replaced with files: {n}",
+    "Шаг 1/3: подготовка префикса…": "Step 1/3: preparing the prefix…",
+    "Шаг 2/3: установка .NET Framework 4.8 (может занять 5–20 минут)…":
+        "Step 2/3: installing .NET Framework 4.8 (may take 5–20 minutes)…",
+    "Шаг 3/3: возвращаю версию Windows 10…": "Step 3/3: switching the Windows version back to 10…",
     "✔ .NET Framework 4.8 установлен.": "✔ .NET Framework 4.8 installed.",
-    "Стандартная установка не удалась — пробую установить .NET 4.8 напрямую.":
-        "The standard install failed — trying to install .NET 4.8 directly.",
-    "Установщик .NET 4.8 не найден в кэше winetricks.": "The .NET 4.8 installer was not found in the winetricks cache.",
-    "Шаг 2/2: запуск установщика .NET 4.8…": "Step 2/2: running the .NET 4.8 installer…",
     "✖ Установщик .NET 4.8 завершился с кодом {rc}.": "✖ The .NET 4.8 installer exited with code {rc}.",
     "Распаковываю {path}": "Extracting {path}",
     "✖ В архиве нет префикса для appid {appid}.": "✖ The archive has no prefix for appid {appid}.",

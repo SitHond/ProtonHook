@@ -270,7 +270,8 @@ def run_streaming(cmd: list[str], env: dict[str, str], log: Log) -> int:
     for line in process.stdout:
         line = line.rstrip()
         # Wine debug spam is not useful to the user.
-        if not line or "ld.so" in line or ":fixme:" in line or ":warn:" in line:
+        if (not line or "ld.so" in line or ":fixme:" in line or ":warn:" in line
+                or line.startswith(("wine: ", "wineserver: "))):
             continue
         log(line)
     return process.wait()
@@ -284,17 +285,14 @@ def install_dotnet48(game: PrefixGame, log: Log) -> bool:
     if not game.proton_path:
         log(tr("Не удалось определить Proton этой игры. Запустите игру через Steam хотя бы раз."))
         return False
-    base = protontricks_base()
-    if not base:
-        log(tr("protontricks не найден. Установите его: {cmd}", cmd="flatpak install flathub " + PROTONTRICKS_FLATPAK))
+    runner = dotnet_runner(game, log)
+    if runner is None:
+        log(tr("Не найден ни winetricks, ни protontricks. Установите один из них: {cmd}",
+               cmd="flatpak install flathub " + PROTONTRICKS_FLATPAK))
         return False
-    cmd_base, is_flatpak = base
 
     backup = backup_prefix(game, log)
-    if is_flatpak:
-        ensure_flatpak_access([game.app.library_root, game.proton_path.parent], log)
-
-    if _install_dotnet48_steps(game, cmd_base, is_flatpak, log):
+    if _install_dotnet48_steps(game, runner, log):
         return True
     # A failed install leaves the prefix without wine-mono and without .NET,
     # which is worse than before. Roll back automatically.
@@ -304,50 +302,105 @@ def install_dotnet48(game: PrefixGame, log: Log) -> bool:
     return False
 
 
-def _install_dotnet48_steps(game: PrefixGame, cmd_base: list[str], is_flatpak: bool, log: Log) -> bool:
-    assert game.proton_path is not None
+def materialize_proton_links(pfx: Path, log: Log) -> int:
+    """Replace Proton's symlinks in drive_c with real copies of the files.
 
+    Proton fills system32, syswow64 and Microsoft.NET with symlinks into its own
+    install folder. Installers that overwrite those files (the .NET Framework MSI
+    replaces diasymreader.dll, mscoree.dll, …) then fail with "access denied"
+    (MSI error 1603, `FDICopy failed`), whatever Wine version runs them. Copies
+    are ordinary writable files with the same content, so Wine keeps working,
+    and Proton still updates them on its next version upgrade.
+    """
+    count = 0
+    for dirpath, dirnames, filenames in os.walk(pfx / "drive_c"):
+        for name in filenames + dirnames:
+            link = Path(dirpath) / name
+            if not link.is_symlink():
+                continue
+            target = link.resolve()
+            if not target.is_file():
+                continue
+            tmp = link.with_name(link.name + ".protonhook-tmp")
+            shutil.copy2(target, tmp)
+            tmp.chmod(0o755)
+            os.replace(tmp, link)
+            count += 1
+    log(tr("Ссылок Proton заменено на файлы: {n}", n=count))
+    return count
+
+
+def proton_wine(proton_path: Path) -> tuple[Path, Path] | None:
+    """wine and wineserver of a Proton build (files/ in new builds, dist/ in old)."""
+    for sub in ("files", "dist"):
+        wine = proton_path / sub / "bin" / "wine"
+        server = proton_path / sub / "bin" / "wineserver"
+        if wine.is_file() and server.is_file():
+            return wine, server
+    return None
+
+
+def winetricks_cache() -> Path | None:
+    """Reuse installers already downloaded by protontricks, if any."""
+    flatpak_cache = Path.home() / f".var/app/{PROTONTRICKS_FLATPAK}/cache/winetricks"
+    return flatpak_cache if flatpak_cache.is_dir() else None
+
+
+Runner = Callable[[list[str]], int]
+
+
+def dotnet_runner(game: PrefixGame, log: Log) -> Runner | None:
+    """A function that runs `winetricks <verbs>` in the game's prefix with its Proton."""
+    assert game.proton_path is not None
+    winetricks = shutil.which("winetricks")
+    wine = proton_wine(game.proton_path)
+    if winetricks and wine:
+        env = os.environ.copy()
+        env.update(WINEPREFIX=str(game.pfx), WINE=str(wine[0]), WINESERVER=str(wine[1]),
+                   WINEDEBUG="-all", WINEDLLOVERRIDES="winemenubuilder.exe=d")
+        cache = winetricks_cache()
+        if cache:
+            env["W_CACHE"] = str(cache)
+
+        def run_winetricks(verbs: list[str]) -> int:
+            rc = run_streaming([winetricks, "-q", *verbs], env, log)
+            subprocess.run([str(wine[1]), "-k"], env=env, check=False)
+            return rc
+
+        return run_winetricks
+
+    base = protontricks_base()
+    if not base:
+        return None
+    cmd_base, is_flatpak = base
+    if is_flatpak:
+        ensure_flatpak_access([game.app.library_root, game.proton_path.parent], log)
     env = os.environ.copy()
     # Skips protontricks' own Proton detection, which crashes on newer Steam
     # appinfo.vdf formats; the Proton name is the folder Steam installed it in.
     env["PROTON_VERSION"] = game.proton_path.name
-    app_id = game.app.app_id
 
-    log(tr("Шаг 1/2: protontricks dotnet48 (может занять 10–20 минут)…"))
-    rc = run_streaming([*cmd_base, app_id, "-q", "dotnet48"], env, log)
-    if rc == 0 and prefix_dotnet_status(game.pfx) == DOTNET_REAL:
-        log(tr("✔ .NET Framework 4.8 установлен."))
-        return True
+    def run_protontricks(verbs: list[str]) -> int:
+        return run_streaming([*cmd_base, game.app.app_id, "-q", *verbs], env, log)
 
-    # Known failure: the dotnet40 prerequisite installer exits with code 67.
-    # Retry with the .NET 4.8 installer alone on a win7 prefix (on some
-    # Proton builds this fails too, with MSI error 1603).
-    log(tr("Стандартная установка не удалась — пробую установить .NET 4.8 напрямую."))
-    installer = find_cached_ndp48(is_flatpak)
-    if not installer:
-        log(tr("Установщик .NET 4.8 не найден в кэше winetricks."))
+    return run_protontricks
+
+
+def _install_dotnet48_steps(game: PrefixGame, runner: Runner, log: Log) -> bool:
+    log(tr("Шаг 1/3: подготовка префикса…"))
+    materialize_proton_links(game.pfx, log)
+
+    log(tr("Шаг 2/3: установка .NET Framework 4.8 (может занять 5–20 минут)…"))
+    rc = runner(["dotnet48"])
+    if prefix_dotnet_status(game.pfx) != DOTNET_REAL:
+        log(tr("✖ Установщик .NET 4.8 завершился с кодом {rc}.", rc=rc))
         return False
-    rc = run_streaming([*cmd_base, app_id, "-q", "win7"], env, log)
-    log(tr("Шаг 2/2: запуск установщика .NET 4.8…"))
-    rc = run_streaming(
-        [*cmd_base, "-c", f'wine "{installer}" /q /norestart', app_id], env, log
-    )
-    if prefix_dotnet_status(game.pfx) == DOTNET_REAL:
-        log(tr("✔ .NET Framework 4.8 установлен."))
-        return True
-    log(tr("✖ Установщик .NET 4.8 завершился с кодом {rc}.", rc=rc))
-    return False
 
-
-def find_cached_ndp48(is_flatpak: bool) -> Path | None:
-    caches = [Path.home() / ".cache/winetricks/dotnet48"]
-    if is_flatpak:
-        caches.insert(0, Path.home() / f".var/app/{PROTONTRICKS_FLATPAK}/cache/winetricks/dotnet48")
-    for cache in caches:
-        candidate = cache / "ndp48-x86-x64-allos-enu.exe"
-        if candidate.is_file():
-            return candidate
-    return None
+    # winetricks leaves the prefix reporting Windows 7; Proton games expect 10.
+    log(tr("Шаг 3/3: возвращаю версию Windows 10…"))
+    runner(["win10"])
+    log(tr("✔ .NET Framework 4.8 установлен."))
+    return True
 
 
 def restore_prefix(game: PrefixGame, archive: Path, log: Log, make_backup: bool = True) -> bool:
@@ -559,10 +612,9 @@ Steam → Свойства игры → Совместимость → «При�
 2. Если трейнер написан на .NET (см. «Диагностика»), а в префиксе только wine-mono — нажмите «Установить .NET 4.8». Игра должна быть закрыта. ProtonHook сначала сделает резервную копию префикса.
 3. Попробуйте другой режим запуска или задержку 10–20 секунд.
 
-<b>Установка .NET не удалась</b>
-ProtonHook сам пробует обходной путь (прямой установщик .NET 4.8), а если и он не сработал — автоматически возвращает префикс в состояние до установки.
-В новых версиях Proton (10, 11) установщик .NET Framework часто падает с ошибкой MSI 1603. В этом случае трейнер работает на wine-mono; если он не видит игру — попробуйте другую версию трейнера или другой режим запуска.
-Вручную вернуть префикс можно кнопкой «Восстановить префикс…».
+<b>Установка .NET 4.8</b>
+Игра должна быть закрыта. ProtonHook делает резервную копию префикса, заменяет ссылки Proton на системные файлы обычными копиями (без этого установщик .NET падает с ошибкой MSI 1603 «доступ запрещён») и ставит .NET через winetricks тем же Proton, что у игры. Занимает 5–20 минут.
+Если установка всё же не удалась, префикс автоматически возвращается в состояние до установки. Вручную вернуть префикс можно кнопкой «Восстановить префикс…».
 
 <b>Steam спрашивает о конфликте облачных сохранений</b>
 После переноса сейва выберите локальные файлы, иначе Steam вернёт старый сейв из облака.
@@ -596,10 +648,9 @@ Usually caused by Proton Experimental. Choose a stable Proton (e.g. Proton 9/10/
 2. If the trainer is built on .NET (see Diagnostics) and the prefix only has wine-mono, press “Install .NET 4.8”. The game must be closed. ProtonHook backs up the prefix first.
 3. Try another launch mode or a 10–20 second delay.
 
-<b>.NET installation failed</b>
-ProtonHook tries a workaround (the .NET 4.8 installer directly) and, if that fails too, automatically rolls the prefix back.
-On newer Proton versions (10, 11) the .NET Framework installer often fails with MSI error 1603. The trainer then runs on wine-mono; if it can't see the game, try another trainer version or launch mode.
-You can restore the prefix manually with “Restore prefix…”.
+<b>Installing .NET 4.8</b>
+The game must be closed. ProtonHook backs up the prefix, replaces Proton's symlinks to system files with real copies (without this the .NET installer fails with MSI error 1603 “access denied”) and installs .NET via winetricks with the game's own Proton. It takes 5–20 minutes.
+If the install still fails, the prefix is rolled back automatically. You can restore the prefix manually with “Restore prefix…”.
 
 <b>Steam asks about a cloud save conflict</b>
 After copying a save, choose the local files, otherwise Steam restores the old save from the cloud.
