@@ -74,9 +74,19 @@ jobs:
           pnpm run build
       - name: Package
         run: |
+          # Decky Loader and DeckyHub read the plugin version from package.json,
+          # so it must match the release tag.
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="0.0.0-${GITHUB_SHA::7}"
+          fi
           mkdir -p out/ProtonHook/dist
           cp plugin.json package.json main.py protontrek_core.py i18n.py LICENSE out/ProtonHook/
           cp dist/index.js out/ProtonHook/dist/
+          (cd out/ProtonHook && npm pkg set version="$VERSION")
+          test "$(node -p "require('./out/ProtonHook/package.json').version")" = "$VERSION"
+          echo "Decky plugin version: $VERSION"
           (cd out && zip -r ProtonHook-decky.zip ProtonHook)
       - uses: actions/upload-artifact@v4
         with:

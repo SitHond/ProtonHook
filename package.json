@@ -1,6 +1,6 @@
 {
   "name": "protonhook",
-  "version": "0.1.0",
+  "version": "0.3.1",
   "description": "Decky Loader plugin: launch a Windows trainer.exe inside a running Steam game's Proton prefix.",
   "type": "module",
   "scripts": {
